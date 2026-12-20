@@ -4,7 +4,11 @@ Personal build of the official KDE Connect Android app with a Shizuku-based clip
 clipboard sync keeps working in the background on ROMs that block background clipboard access
 (ColorOS and similar).
 
-Upstream source is the official 1.37.3 tag. Not a fork of any "plus" project, no GitLab.
+[Download the latest signed APK](https://github.com/00susu00/KDE_Connect_Plus_Plus/releases/latest)
+
+This unofficial fork builds on [Night5449791/KDE Connect++](https://github.com/Night5449791/KDE_Connect_Plus_Plus).
+The [upstream version](.kde-version) tracks stable [KDE Android tags](https://github.com/KDE/kdeconnect-android/tags).
+Weekly sync applies new stable changes and stops on conflicts. Sync or manual dispatch of Build on master runs tests and publishes a signed APK and SHA-256 checksum. Ordinary pushes and PRs do not publish.
 
 ## Differences from upstream
 
@@ -20,15 +24,19 @@ Upstream source is the official 1.37.3 tag. Not a fork of any "plus" project, no
 - **No echo.** A value written locally because a remote device sent it is not sent back.
 
 The package name stays `org.kde.kdeconnect_tp` on purpose. This build replaces the official app
-and cannot be installed alongside it: uninstall the official KDE Connect first.
+and cannot coexist with it. Check pairing and settings before switching. Official builds
+use a different signing key. Debug builds with the .debug suffix can coexist.
+The shell watchdog attempts to exempt the app from battery and background restrictions.
+
+Release signing certificate SHA-256: 686BB6253C3353A73E76D9135C0741D70B59F5DC85B3A6706E2E756F930FD7C6
 
 ## Build
 
 ```
-./gradlew assembleDebug
+./gradlew testDebugUnitTest assembleRelease
 ```
 
-CI is `.github/workflows/build.yml` (unit tests + debug APK on every push). It needs JDK 21 and
+CI is `.github/workflows/build.yml` (unit tests + release APK). It needs JDK 21 and
 Android SDK platform 37.
 
 ## On the phone

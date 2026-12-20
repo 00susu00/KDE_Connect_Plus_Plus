@@ -10,7 +10,7 @@ on:
 
 concurrency:
   group: build-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -85,3 +85,49 @@ jobs:
           path: build/outputs/apk/release/*-unsigned.apk
           if-no-files-found: error
           retention-days: 7
+
+  publish:
+    needs: build
+    if: github.repository == '00susu00/KDE_Connect_Plus_Plus' && github.ref == 'refs/heads/master' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: unsigned-release
+      - name: Verify package and sign
+        env:
+          APK_KEYSTORE: ${{ secrets.APK_KEYSTORE }}
+          APK_PASSWORD: ${{ secrets.APK_PASSWORD }}
+        run: |
+          set -euo pipefail
+          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          apk=( *-unsigned.apk )
+          test "${#apk[@]}" = 1
+          info=$("$tools/aapt" dump badging "$apk")
+          grep -q "^package: name='org\.kde\.kdeconnect_tp' " <<< "$info"
+          ! grep -q '^application-debuggable' <<< "$info" || exit 1
+          version=$(sed -n "1s/.*versionName='\([^']*\)'.*/\1/p" <<< "$info")
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          out="KDE-Connect-Plus-Plus-$version.apk"
+          umask 077
+          key="$RUNNER_TEMP/release.p12"
+          trap 'rm -f "$key"' EXIT
+          printf %s "$APK_KEYSTORE" | base64 -d > "$key"
+          "$tools/apksigner" sign --ks "$key" --ks-key-alias kdeconnect --ks-pass env:APK_PASSWORD --out "$out" "$apk"
+          "$tools/apksigner" verify --verbose --print-certs "$out" | tee cert.txt
+          grep -Fqi 'certificate SHA-256 digest: 686bb6253c3353a73e76d9135c0741d70b59f5dc85b3a6706e2e756f930fd7c6' cert.txt
+          sha256sum "$out" > "$out.sha256"
+          echo "APK=$out" >> "$GITHUB_ENV"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Publish APK and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="v$VERSION-plus.$GITHUB_RUN_NUMBER"
+          if gh release view "$tag" >/dev/null 2>&1; then exit 0; fi
+          gh release create "$tag" "$APK" "$APK.sha256" --target "$GITHUB_SHA" \
+            --title "KDE Connect++ $VERSION (build $GITHUB_RUN_NUMBER)" \
+            --notes 'Unofficial build with Shizuku clipboard sync. Package org.kde.kdeconnect_tp, independently signed. Cannot update an official installation signed with a different key. The Shizuku watchdog can change background and battery restrictions.'

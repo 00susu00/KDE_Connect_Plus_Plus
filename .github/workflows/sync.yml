@@ -1,0 +1,36 @@
+name: Sync KDE stable
+on:
+  schedule:
+    - cron: '23 4 * * 2'
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: write
+jobs:
+  sync:
+    if: github.repository == '00susu00/KDE_Connect_Plus_Plus' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Apply upstream stable changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git remote add kde https://github.com/KDE/kdeconnect-android.git
+          base=$(cat .kde-version)
+          latest=$(git ls-remote --refs --tags kde | cut -f2 | sed -nE 's@^refs/tags/(v[0-9]+\.[0-9]+\.[0-9]+)$@\1@p' | sort -V | tail -1)
+          echo "Current: $base, latest: $latest"
+          test -n "$latest"
+          if [[ "$base" = "$latest" ]]; then exit 0; fi
+          test "$(printf '%s\n' "$latest" "$base" | sort -V | tail -1)" = "$latest"
+          git fetch --no-tags --depth=1 kde "refs/tags/$base:refs/tags/$base" "refs/tags/$latest:refs/tags/$latest"
+          git diff --binary "$base" "$latest" -- . ':(exclude).gitlab/**' ':(exclude).github/**' | git apply --3way
+          grep -Fq "versionName = \"${latest#v}\"" build.gradle.kts
+          printf '%s\n' "$latest" > .kde-version
+          git add .kde-version
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "Sync KDE Connect Android $latest"
+          git push origin HEAD:master
+          gh workflow run build.yml --ref master
