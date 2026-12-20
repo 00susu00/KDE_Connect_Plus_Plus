@@ -8,7 +8,7 @@ clipboard sync keeps working in the background on ROMs that block background cli
 
 This unofficial fork builds on [Night5449791/KDE Connect++](https://github.com/Night5449791/KDE_Connect_Plus_Plus).
 The [upstream version](.kde-version) tracks stable [KDE Android tags](https://github.com/KDE/kdeconnect-android/tags).
-Weekly sync applies new stable changes and stops on conflicts. Sync or manual dispatch of Build on master runs tests and publishes a signed APK and SHA-256 checksum. Ordinary pushes and PRs do not publish.
+Weekly and manual checks only build, sign and publish when a newer stable KDE Connect Android tag is successfully applied. Conflicts stop the sync. Pushes and pull requests do not start builds.
 
 ## Differences from upstream
 

@@ -1,19 +1,52 @@
-name: Build
+name: Sync KDE stable
+on:
+  schedule:
+    - cron: '23 4 * * 2'
+  workflow_dispatch:
 permissions:
   contents: read
-
-on:
-  push:
-    branches: [master, main]
-  pull_request:
-  workflow_dispatch:
-
 concurrency:
-  group: build-${{ github.ref }}
+  group: kde-stable-sync
   cancel-in-progress: false
-
 jobs:
+  sync:
+    permissions:
+      contents: write
+    outputs:
+      revision: ${{ steps.update.outputs.revision }}
+      version: ${{ steps.update.outputs.version }}
+    if: github.repository == '00susu00/KDE_Connect_Plus_Plus' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: master
+      - name: Apply upstream stable changes
+        id: update
+        run: |
+          set -euo pipefail
+          git remote add kde https://github.com/KDE/kdeconnect-android.git
+          base=$(cat .kde-version)
+          latest=$(git ls-remote --refs --tags kde | cut -f2 | sed -nE 's@^refs/tags/(v[0-9]+\.[0-9]+\.[0-9]+)$@\1@p' | sort -V | tail -1)
+          echo "Current: $base, latest: $latest"
+          test -n "$latest"
+          if [[ "$base" = "$latest" ]]; then exit 0; fi
+          test "$(printf '%s\n' "$latest" "$base" | sort -V | tail -1)" = "$latest"
+          git fetch --no-tags --depth=1 kde "refs/tags/$base:refs/tags/$base" "refs/tags/$latest:refs/tags/$latest"
+          git diff --binary "$base" "$latest" -- . ':(exclude).gitlab/**' ':(exclude).github/**' | git apply --3way
+          grep -Fq "versionName = \"${latest#v}\"" build.gradle.kts
+          printf '%s\n' "$latest" > .kde-version
+          git add .kde-version
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "Sync KDE Connect Android $latest"
+          git push origin HEAD:master
+          echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "version=${latest#v}" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: sync
+    if: needs.sync.outputs.revision != ''
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -21,6 +54,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
+          ref: ${{ needs.sync.outputs.revision }}
           persist-credentials: false
 
       - name: Set up JDK 21
@@ -87,8 +121,10 @@ jobs:
           retention-days: 7
 
   publish:
-    needs: build
-    if: github.repository == '00susu00/KDE_Connect_Plus_Plus' && github.ref == 'refs/heads/master' && github.event_name == 'workflow_dispatch'
+    needs: [sync, build]
+    env:
+      REVISION: ${{ needs.sync.outputs.revision }}
+      EXPECTED_VERSION: ${{ needs.sync.outputs.version }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -110,6 +146,7 @@ jobs:
           ! grep -q '^application-debuggable' <<< "$info" || exit 1
           version=$(sed -n "1s/.*versionName='\([^']*\)'.*/\1/p" <<< "$info")
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$version" = "$EXPECTED_VERSION"
           out="KDE-Connect-Plus-Plus-$version.apk"
           umask 077
           key="$RUNNER_TEMP/release.p12"
@@ -128,6 +165,6 @@ jobs:
         run: |
           tag="v$VERSION-plus.$GITHUB_RUN_NUMBER"
           if gh release view "$tag" >/dev/null 2>&1; then exit 0; fi
-          gh release create "$tag" "$APK" "$APK.sha256" --target "$GITHUB_SHA" \
+          gh release create "$tag" "$APK" "$APK.sha256" --target "$REVISION" \
             --title "KDE Connect++ $VERSION (build $GITHUB_RUN_NUMBER)" \
             --notes 'Unofficial build with Shizuku clipboard sync. Package org.kde.kdeconnect_tp, independently signed. Cannot update an official installation signed with a different key. The Shizuku watchdog can change background and battery restrictions.'
